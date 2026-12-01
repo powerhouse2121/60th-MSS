@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase, isConfigured } from './supabaseClient';
 import {
-  Users, FileText, CheckCircle2, Clock, AlertTriangle, Plus, Send,
-  Download, Upload, Shield, Calendar, LogOut, Search, Star, Music, Mic
+  Plus, Send, Download, Upload, Shield, LogOut, Search, Copy, Check
 } from 'lucide-react';
 
 const EVENT_DAYS = [
@@ -38,13 +37,14 @@ export default function App() {
   const [filterSector, setFilterSector] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
 
-  // Modals
+  // Modals & Forms
   const [showNewProposalModal, setShowNewProposalModal] = useState(false);
   const [selectedProposal, setSelectedProposal] = useState(null);
   const [newUserForm, setNewUserForm] = useState({
     email: '', full_name: '', role: 'Branch Admin', assigned_sector: '', assigned_branch: ''
   });
   const [inviteMessage, setInviteMessage] = useState('');
+  const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
 
   const [newProposalForm, setNewProposalForm] = useState({
     event_day: EVENT_DAYS[0],
@@ -122,6 +122,20 @@ export default function App() {
     setLoading(false);
   }
 
+  // 1-Click Google OAuth Sign-In (Zero email rate limits!)
+  async function handleGoogleLogin() {
+    setAuthStatus('Redirecting to Google Sign-In...');
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: { prompt: 'select_account' }
+      }
+    });
+    if (error) setAuthStatus('Google Sign-In Error: ' + error.message);
+  }
+
+  // Backup Email Magic Link Sign-In
   async function handleMagicLinkLogin(e) {
     e.preventDefault();
     setAuthStatus('Sending login link to your email...');
@@ -133,10 +147,10 @@ export default function App() {
     else setAuthStatus('Login link sent! Please check your email inbox and click the link to open the portal.');
   }
 
-  // Add New User + Automatically Send Email Access Link
+  // Add New User + Send Email Invite (or Copy WhatsApp Message)
   async function handleAddUserAndSendEmail(e) {
     e.preventDefault();
-    setInviteMessage('Saving user access & sending email invite...');
+    setInviteMessage('Saving user access...');
     const cleanEmail = newUserForm.email.trim().toLowerCase();
 
     const { error: dbError } = await supabase.from('samagam_users').upsert({
@@ -153,20 +167,31 @@ export default function App() {
       return;
     }
 
-    // Trigger Magic Link email so user gets instant login link in their inbox
     const { error: mailError } = await supabase.auth.signInWithOtp({
       email: cleanEmail,
       options: { emailRedirectTo: window.location.origin }
     });
 
     if (mailError) {
-      setInviteMessage('User added to database, but email trigger hit rate limit: ' + mailError.message + '. Share the website link directly so they can sign in.');
+      setInviteMessage(`Access granted to ${cleanEmail}! (Email server busy: ${mailError.message} — they can log in immediately using "Continue with Google" on ${window.location.origin}).`);
     } else {
-      setInviteMessage(`Access granted & email invite sent to ${cleanEmail}!`);
+      setInviteMessage(`Access granted & email invite sent to ${cleanEmail}! They can also sign in anytime with "Continue with Google".`);
     }
 
     setNewUserForm({ email: '', full_name: '', role: 'Branch Admin', assigned_sector: '', assigned_branch: '' });
     loadUserAndData(session.user.email);
+  }
+
+  function copyWhatsAppInvite(user) {
+    const scope = user.assigned_branch !== 'All'
+      ? `${user.assigned_branch} Branch (${user.assigned_sector})`
+      : user.assigned_sector !== 'All'
+        ? `${user.assigned_sector} Sector`
+        : 'Assigned Proposals';
+    const msg = `Dhan Nirankar Ji ${user.full_name},\n\nYou have been granted *${user.role}* access (${scope}) for the *60th Maharashtra Sant Samagam 2027* Speaker & Proposal Portal.\n\nOpen link: ${window.location.origin}\nClick *"Continue with Google"* using your email: ${user.email}`;
+    navigator.clipboard.writeText(msg);
+    setCopiedWhatsApp(user.email);
+    setTimeout(() => setCopiedWhatsApp(false), 2500);
   }
 
   async function handleCreateProposal(e) {
@@ -189,7 +214,7 @@ export default function App() {
     if (payload.audio_v2_url && !payload.audio_v2_date) {
       payload.audio_v2_date = new Date().toISOString().split('T')[0];
     }
-    delete payload.overall_rating; // generated column in Postgres
+    delete payload.overall_rating;
     const { error } = await supabase.from('samagam_proposals').update(payload).eq('id', updated.id);
     if (error) {
       alert('Error updating: ' + error.message);
@@ -199,7 +224,6 @@ export default function App() {
     loadUserAndData(session.user.email);
   }
 
-  // Export CSV for Google Sheets backup
   function exportGoogleSheetCSV() {
     const headers = [
       'Sr No', 'Event Day', 'Language', 'Sector', 'Branch', 'Item Type', 'Title',
@@ -222,7 +246,6 @@ export default function App() {
     a.click();
   }
 
-  // Bulk CSV Import (to migrate existing Google Sheet rows easily)
   async function handleCSVImport(e) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -281,14 +304,13 @@ export default function App() {
     });
   }, [proposals, filterDay, filterSector, filterStatus, searchQuery]);
 
-  // Setup Screen if env variables are missing
   if (!isConfigured) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-100">
         <div className="max-w-lg bg-white p-8 rounded-2xl shadow-md border border-slate-200 space-y-4">
           <h1 className="text-2xl font-bold text-indigo-900">60th Maharashtra Sant Samagam 2027</h1>
           <p className="text-slate-600 text-sm">
-            Connect your free Supabase database by adding <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in your Vercel Project Settings (Environment Variables).
+            Connect your free Supabase database by adding <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in your Vercel Project Settings.
           </p>
         </div>
       </div>
@@ -299,7 +321,7 @@ export default function App() {
     return <div className="min-h-screen flex items-center justify-center text-slate-600 font-medium">Loading Samagam 2027 Portal...</div>;
   }
 
-  // Simple Email Login Screen (No Passwords Needed!)
+  // LOGIN SCREEN: Primary "Continue with Google" + Secondary Email Link
   if (!session) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-indigo-50 via-white to-slate-100">
@@ -309,29 +331,52 @@ export default function App() {
               60th Maharashtra Sant Samagam 2027
             </span>
             <h1 className="text-2xl font-bold text-slate-900">Speaker & Proposal Portal</h1>
-            <p className="text-sm text-slate-500 mt-1">Enter your registered email to receive a 1-click login link.</p>
+            <p className="text-sm text-slate-500 mt-1">Sign in with your registered Gmail account</p>
           </div>
-          <form onSubmit={handleMagicLinkLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Registered Email Address</label>
-              <input
-                type="email"
-                required
-                placeholder="name@gmail.com"
-                value={authEmail}
-                onChange={e => setAuthEmail(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
-              />
+
+          {/* Primary 1-Click Google Sign-In Button */}
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            className="w-full py-3.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded-xl border-2 border-slate-300 shadow-sm transition flex items-center justify-center gap-3 text-base"
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+            </svg>
+            Continue with Google (Recommended)
+          </button>
+
+          <div className="relative my-6">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-slate-200"></div>
             </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-white px-2 text-slate-400">Or sign in via email link</span>
+            </div>
+          </div>
+
+          <form onSubmit={handleMagicLinkLogin} className="space-y-3">
+            <input
+              type="email"
+              required
+              placeholder="Enter registered email (name@gmail.com)"
+              value={authEmail}
+              onChange={e => setAuthEmail(e.target.value)}
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+            />
             <button
               type="submit"
-              className="w-full py-3 bg-indigo-700 hover:bg-indigo-800 text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-2"
+              className="w-full py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-2 text-sm"
             >
               <Send className="w-4 h-4" /> Send Login Link to Email
             </button>
           </form>
+
           {authStatus && (
-            <div className="mt-4 p-3 rounded-xl bg-indigo-50 text-indigo-900 text-sm border border-indigo-200">
+            <div className="mt-4 p-3 rounded-xl bg-indigo-50 text-indigo-900 text-xs border border-indigo-200">
               {authStatus}
             </div>
           )}
@@ -354,7 +399,7 @@ export default function App() {
             onClick={() => supabase.auth.signOut()}
             className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-medium"
           >
-            Sign Out & Try Another Email
+            Sign Out & Try Another Account
           </button>
         </div>
       </div>
@@ -402,7 +447,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Simple Navigation Tabs */}
+        {/* Navigation Tabs */}
         <div className="max-w-7xl mx-auto px-4 flex gap-2 overflow-x-auto pb-2">
           <button
             onClick={() => setActiveTab('proposals')}
@@ -427,17 +472,16 @@ export default function App() {
               onClick={() => setActiveTab('users')}
               className={`px-4 py-2 rounded-lg text-sm font-semibold transition ${activeTab === 'users' ? 'bg-white text-indigo-900' : 'text-indigo-100 hover:bg-indigo-800'}`}
             >
-              Users & Email Access ({usersList.length})
+              Users & Access ({usersList.length})
             </button>
           )}
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto px-4 mt-6">
-        {/* TAB 1: PROPOSALS LIST (STRICTLY FILTERED BY DATABASE RBAC) */}
+        {/* TAB 1: PROPOSALS LIST */}
         {activeTab === 'proposals' && (
           <div className="space-y-4">
-            {/* Simple Search & Filter Bar */}
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
@@ -466,7 +510,6 @@ export default function App() {
               </select>
             </div>
 
-            {/* Proposals Cards (Easy on both Phone and Desktop) */}
             {filteredProposals.length === 0 ? (
               <div className="bg-white p-10 rounded-2xl text-center border border-slate-200 text-slate-500">
                 No proposals found for your assigned access or filter.
@@ -591,13 +634,13 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: GRAND ADMIN - ADD USERS & SEND EMAIL ACCESS */}
+        {/* TAB 4: GRAND ADMIN - ADD USERS & COPY WHATSAPP / SEND EMAIL */}
         {activeTab === 'users' && isGrandAdmin && (
           <div className="space-y-6">
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-              <h2 className="text-lg font-bold text-slate-900 mb-1">Grant User Access & Send Email Invite</h2>
+              <h2 className="text-lg font-bold text-slate-900 mb-1">Grant User Access & Share Portal Link</h2>
               <p className="text-xs text-slate-500 mb-4">
-                When you add a user here, they automatically receive an email with a 1-click login link and will ONLY see rows permitted for their Role, Sector, or Branch.
+                Add a user's Gmail address below. They can immediately open the link and click <strong>"Continue with Google"</strong>—or click the <strong>Copy WhatsApp Invite</strong> button beside their name to send them ready-made instructions.
               </p>
               <form onSubmit={handleAddUserAndSendEmail} className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <input
@@ -611,7 +654,7 @@ export default function App() {
                 <input
                   type="email"
                   required
-                  placeholder="User Email (e.g., user@gmail.com)"
+                  placeholder="User Gmail (e.g., user@gmail.com)"
                   value={newUserForm.email}
                   onChange={e => setNewUserForm({ ...newUserForm, email: e.target.value })}
                   className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
@@ -650,7 +693,7 @@ export default function App() {
                   type="submit"
                   className="px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2"
                 >
-                  <Send className="w-4 h-4" /> Grant Access & Send Email
+                  <Send className="w-4 h-4" /> Grant Access
                 </button>
               </form>
               {inviteMessage && (
@@ -672,8 +715,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Active Users Table */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            {/* Active Users Table with 1-Click WhatsApp Invite Copy */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-100 text-slate-700 text-xs uppercase">
                   <tr>
@@ -681,6 +724,7 @@ export default function App() {
                     <th className="p-3.5">Email</th>
                     <th className="p-3.5">Role</th>
                     <th className="p-3.5">Sector / Branch Scope</th>
+                    <th className="p-3.5">Share Access</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -690,6 +734,15 @@ export default function App() {
                       <td className="p-3.5 text-slate-600">{u.email}</td>
                       <td className="p-3.5"><span className="px-2.5 py-1 bg-indigo-50 text-indigo-800 rounded-lg text-xs font-semibold">{u.role}</span></td>
                       <td className="p-3.5 text-slate-600">{u.assigned_sector} / {u.assigned_branch}</td>
+                      <td className="p-3.5">
+                        <button
+                          type="button"
+                          onClick={() => copyWhatsAppInvite(u)}
+                          className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          {copiedWhatsApp === u.email ? <><Check className="w-3.5 h-3.5" /> Copied!</> : <><Copy className="w-3.5 h-3.5" /> Copy WhatsApp Invite</>}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -699,7 +752,7 @@ export default function App() {
         )}
       </main>
 
-      {/* MODAL 1: ADD NEW PROPOSAL (SIMPLE FORM FOR BRANCH/SECTOR INCHARGES) */}
+      {/* MODAL 1: ADD NEW PROPOSAL */}
       {showNewProposalModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 my-8">
@@ -827,7 +880,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 2: EDIT / REVIEW PROPOSAL (COLUMN-LEVEL ROLE LOCKING) */}
+      {/* MODAL 2: EDIT / REVIEW PROPOSAL */}
       {selectedProposal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto">
@@ -840,7 +893,6 @@ export default function App() {
               <button onClick={() => setSelectedProposal(null)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
             </div>
 
-            {/* Audio V1 & Updated Audio V2 Section (Branch/Sector/Grand Admin can update) */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
               <p className="text-xs font-bold uppercase text-slate-600">Audio Submissions</p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -867,7 +919,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Grand Admin Only: Assign Reviewer 1, 2, 3 & Event Day */}
             {isGrandAdmin && (
               <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3">
                 <p className="text-xs font-bold uppercase text-indigo-900">Grand Admin Controls (Assign Reviewers & Schedule)</p>
@@ -920,7 +971,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Reviewer 1, 2, 3 Feedback Boxes (Each Reviewer can ONLY edit their own box!) */}
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-slate-600">Reviewer Feedback (1, 2 & 3)</p>
               {[1, 2, 3].map(num => {
