@@ -5,14 +5,9 @@ import {
 } from 'lucide-react';
 
 const EVENT_DAYS = [
-  'Day 1 - Inaugural Session',
-  'Day 2 - Youth & Bal Samagam',
-  'Day 3 - Mahila Samagam',
-  'Day 4 - English Medium Session',
-  'Day 5 - Regional Languages Session',
-  'Day 6 - Cultural & Kavi Sammelan',
-  'Day 7 - Main Sant Samagam',
-  'Day 8 - Concluding Session'
+  'Day 1 - 23th January 2027',
+  'Day 2 - 24th January 2027',
+  'Day 3 - 25th January 2027'
 ];
 
 const LANGUAGES = ['Marathi', 'Hindi', 'English', 'Punjabi', 'Gujarati'];
@@ -494,7 +489,7 @@ export default function App() {
                 />
               </div>
               <select value={filterDay} onChange={e => setFilterDay(e.target.value)} className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm">
-                <option value="All">All 8 Samagam Days</option>
+                <option value="All">All 3 Samagam Days</option>
                 {EVENT_DAYS.map(d => <option key={d} value={d}>{d}</option>)}
               </select>
               <select value={filterSector} onChange={e => setFilterSector(e.target.value)} className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm">
@@ -575,7 +570,7 @@ export default function App() {
         {activeTab === 'counts' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-              <h2 className="text-base font-bold text-slate-900 mb-4">7–8 Day Event Schedule Counts</h2>
+              <h2 className="text-base font-bold text-slate-900 mb-4">3 Days Samagam Schedule Counts</h2>
               <div className="space-y-2">
                 {EVENT_DAYS.map(day => {
                   const count = proposals.filter(p => p.event_day === day).length;
