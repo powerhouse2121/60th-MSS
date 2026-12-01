@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase, isConfigured } from './supabaseClient';
 import {
-  Plus, Send, Download, Upload, Shield, LogOut, Search, Copy, Check
+  Plus, Send, Download, Upload, Shield, LogOut, Search, Copy, Check, Pencil, Trash2
 } from 'lucide-react';
 
 const EVENT_DAYS = [
@@ -38,6 +38,7 @@ export default function App() {
   const [newUserForm, setNewUserForm] = useState({
     email: '', full_name: '', role: 'Branch Admin', assigned_sector: '', assigned_branch: ''
   });
+  const [editingUser, setEditingUser] = useState(null);
   const [inviteMessage, setInviteMessage] = useState('');
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
 
@@ -174,6 +175,81 @@ export default function App() {
     }
 
     setNewUserForm({ email: '', full_name: '', role: 'Branch Admin', assigned_sector: '', assigned_branch: '' });
+    loadUserAndData(session.user.email);
+  }
+
+  // Edit User (Rename Name, Change Email, Change Role, Sector/Branch, Active Status)
+  async function handleSaveEditedUser(e) {
+    e.preventDefault();
+    if (!editingUser) return;
+
+    const cleanNewEmail = editingUser.email.trim().toLowerCase();
+    const oldEmail = editingUser.original_email.trim().toLowerCase();
+    const updatedSector = (editingUser.role === 'Grand Admin' || editingUser.role === 'Reviewer')
+      ? 'All'
+      : (editingUser.assigned_sector || '').trim() || 'All';
+    const updatedBranch = editingUser.role === 'Branch Admin'
+      ? (editingUser.assigned_branch || '').trim() || 'All'
+      : 'All';
+
+    if (cleanNewEmail !== oldEmail) {
+      const { error: insertErr } = await supabase.from('samagam_users').upsert({
+        email: cleanNewEmail,
+        full_name: editingUser.full_name.trim(),
+        role: editingUser.role,
+        assigned_sector: updatedSector,
+        assigned_branch: updatedBranch,
+        active: editingUser.active
+      });
+      if (insertErr) {
+        alert('Error updating email: ' + insertErr.message);
+        return;
+      }
+      const { error: delErr } = await supabase.from('samagam_users').delete().eq('email', oldEmail);
+      if (delErr) {
+        alert('New email saved, but could not remove old email row (run the DELETE policy SQL): ' + delErr.message);
+      }
+    } else {
+      const { error: updErr } = await supabase
+        .from('samagam_users')
+        .update({
+          full_name: editingUser.full_name.trim(),
+          role: editingUser.role,
+          assigned_sector: updatedSector,
+          assigned_branch: updatedBranch,
+          active: editingUser.active
+        })
+        .eq('email', oldEmail);
+
+      if (updErr) {
+        alert('Error updating user: ' + updErr.message);
+        return;
+      }
+    }
+
+    setInviteMessage(`Updated user details for ${editingUser.full_name.trim()} (${cleanNewEmail}).`);
+    setEditingUser(null);
+    loadUserAndData(session.user.email);
+  }
+
+  // Delete User Access
+  async function handleDeleteUser(userToDelete) {
+    if (userToDelete.email.toLowerCase() === session.user.email.toLowerCase()) {
+      alert('You cannot delete your own currently logged-in Grand Admin account.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Remove portal access for ${userToDelete.full_name} (${userToDelete.email})? They will immediately lose access to the app.`
+    );
+    if (!confirmed) return;
+
+    const { error } = await supabase.from('samagam_users').delete().eq('email', userToDelete.email);
+    if (error) {
+      alert('Error deleting user: ' + error.message + '\n\nTip: Make sure you ran the Grand Admin DELETE policy SQL in Supabase.');
+      return;
+    }
+
+    setInviteMessage(`Removed access for ${userToDelete.full_name} (${userToDelete.email}).`);
     loadUserAndData(session.user.email);
   }
 
@@ -388,7 +464,7 @@ export default function App() {
           <Shield className="w-12 h-12 text-rose-600 mx-auto" />
           <h2 className="text-xl font-bold text-slate-900">Access Not Assigned Yet</h2>
           <p className="text-sm text-slate-600">
-            The email <strong>{profile.email}</strong> has not been added by the Grand Admin yet. Please ask your Zonal Coordinator to grant access to this email.
+            The email <strong>{profile.email}</strong> has not been added or is currently inactive. Please ask your Grand Admin to grant access to this email.
           </p>
           <button
             onClick={() => supabase.auth.signOut()}
@@ -629,13 +705,13 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: GRAND ADMIN - ADD USERS & COPY WHATSAPP / SEND EMAIL */}
+        {/* TAB 4: GRAND ADMIN - ADD, EDIT, DELETE USERS & SHARE LINK */}
         {activeTab === 'users' && isGrandAdmin && (
           <div className="space-y-6">
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <h2 className="text-lg font-bold text-slate-900 mb-1">Grant User Access & Share Portal Link</h2>
               <p className="text-xs text-slate-500 mb-4">
-                Add a user's Gmail address below. They can immediately open the link and click <strong>"Continue with Google"</strong>—or click the <strong>Copy WhatsApp Invite</strong> button beside their name to send them ready-made instructions.
+                Add a user's Gmail address below, or use <strong>Edit</strong> / <strong>Delete</strong> in the table below to rename users, update emails, change roles, or revoke access.
               </p>
               <form onSubmit={handleAddUserAndSendEmail} className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <input
@@ -710,7 +786,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Active Users Table with 1-Click WhatsApp Invite Copy */}
+            {/* Active Users Table with Edit, Delete, and Copy WhatsApp Invite */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-100 text-slate-700 text-xs uppercase">
@@ -719,7 +795,8 @@ export default function App() {
                     <th className="p-3.5">Email</th>
                     <th className="p-3.5">Role</th>
                     <th className="p-3.5">Sector / Branch Scope</th>
-                    <th className="p-3.5">Share Access</th>
+                    <th className="p-3.5">Status</th>
+                    <th className="p-3.5">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -727,16 +804,46 @@ export default function App() {
                     <tr key={u.email}>
                       <td className="p-3.5 font-semibold">{u.full_name}</td>
                       <td className="p-3.5 text-slate-600">{u.email}</td>
-                      <td className="p-3.5"><span className="px-2.5 py-1 bg-indigo-50 text-indigo-800 rounded-lg text-xs font-semibold">{u.role}</span></td>
+                      <td className="p-3.5">
+                        <span className="px-2.5 py-1 bg-indigo-50 text-indigo-800 rounded-lg text-xs font-semibold">
+                          {u.role}
+                        </span>
+                      </td>
                       <td className="p-3.5 text-slate-600">{u.assigned_sector} / {u.assigned_branch}</td>
                       <td className="p-3.5">
-                        <button
-                          type="button"
-                          onClick={() => copyWhatsAppInvite(u)}
-                          className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-                        >
-                          {copiedWhatsApp === u.email ? <><Check className="w-3.5 h-3.5" /> Copied!</> : <><Copy className="w-3.5 h-3.5" /> Copy WhatsApp Invite</>}
-                        </button>
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${u.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                          {u.active ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td className="p-3.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => copyWhatsAppInvite(u)}
+                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1"
+                            title="Copy WhatsApp Invite Message"
+                          >
+                            {copiedWhatsApp === u.email ? <><Check className="w-3.5 h-3.5" /> Copied</> : <><Copy className="w-3.5 h-3.5" /> Invite</>}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingUser({ ...u, original_email: u.email })}
+                            className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-semibold flex items-center gap-1"
+                            title="Edit Name, Email, Role, or Sector/Branch"
+                          >
+                            <Pencil className="w-3.5 h-3.5" /> Edit
+                          </button>
+                          {u.email.toLowerCase() !== session.user.email.toLowerCase() && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u)}
+                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1"
+                              title="Delete User Access"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -746,6 +853,94 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* MODAL: EDIT USER ACCESS */}
+      {editingUser && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex justify-between items-center">
+              <h2 className="text-lg font-bold text-slate-900">Edit User Access</h2>
+              <button onClick={() => setEditingUser(null)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            </div>
+            <form onSubmit={handleSaveEditedUser} className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editingUser.full_name}
+                  onChange={e => setEditingUser({ ...editingUser, full_name: e.target.value })}
+                  className="w-full p-2.5 rounded-xl border border-slate-300 text-sm mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={editingUser.email}
+                  onChange={e => setEditingUser({ ...editingUser, email: e.target.value })}
+                  className="w-full p-2.5 rounded-xl border border-slate-300 text-sm mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Role</label>
+                <select
+                  value={editingUser.role}
+                  onChange={e => setEditingUser({ ...editingUser, role: e.target.value })}
+                  className="w-full p-2.5 rounded-xl border border-slate-300 text-sm mt-1 font-medium"
+                >
+                  {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+              {(editingUser.role === 'Sector Admin' || editingUser.role === 'Branch Admin') && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Assigned Sector</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingUser.assigned_sector === 'All' ? '' : editingUser.assigned_sector}
+                    onChange={e => setEditingUser({ ...editingUser, assigned_sector: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 text-sm mt-1"
+                  />
+                </div>
+              )}
+              {editingUser.role === 'Branch Admin' && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Assigned Branch</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingUser.assigned_branch === 'All' ? '' : editingUser.assigned_branch}
+                    onChange={e => setEditingUser({ ...editingUser, assigned_branch: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 text-sm mt-1"
+                  />
+                </div>
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  id="edit-user-active"
+                  type="checkbox"
+                  checked={editingUser.active}
+                  onChange={e => setEditingUser({ ...editingUser, active: e.target.checked })}
+                  className="w-4 h-4 rounded border-slate-300 text-indigo-700"
+                />
+                <label htmlFor="edit-user-active" className="text-sm text-slate-700 font-medium">
+                  Active (User can sign in)
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t">
+                <button type="button" onClick={() => setEditingUser(null)} className="px-4 py-2 rounded-xl border text-sm">
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 bg-indigo-700 hover:bg-indigo-800 text-white font-semibold rounded-xl text-sm">
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: ADD NEW PROPOSAL */}
       {showNewProposalModal && (
