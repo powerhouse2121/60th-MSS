@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 
 const EVENT_DAYS = [
-  'Day 1 - 23th January 2027',
+  'Day 1 - 23rd January 2027',
   'Day 2 - 24th January 2027',
   'Day 3 - 25th January 2027'
 ];
